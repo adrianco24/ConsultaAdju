@@ -1,4 +1,5 @@
 import csv
+import html
 import json
 import os
 import shutil
@@ -9,15 +10,15 @@ print("CONVERTIDOR DE CSVs - SISTEMA DE CONSULTA DE ADJUDICACIÓN")
 print("=" * 60)
 
 def detectar_codificacion(archivo):
-    codificaciones = ['utf-8', 'latin-1', 'cp1252', 'iso-8859-1']
+    codificaciones = ['utf-8-sig', 'cp1252', 'latin-1']
     for codif in codificaciones:
         try:
             with open(archivo, 'r', encoding=codif) as f:
                 f.read()
                 return codif
-        except:
+        except UnicodeDecodeError:
             continue
-    return 'utf-8'
+    raise ValueError(f"No se pudo detectar la codificación de {archivo}")
 
 def es_menor_merito(candidato, actual):
     """True si candidato tiene menor mérito (es el corte) que actual."""
@@ -39,7 +40,6 @@ def calcular_ultimos_adjudicados(inscripciones_data):
             continue
         clave = f"{insc['actividades']}|{insc['comision']}"
         candidato = {
-            'dni': insc['dni'],
             'apellido_nombre': insc['apellido_nombre'],
             'cant_aprobadas': insc['cant_aprobadas'],
             'promedio': insc['promedio'],
@@ -49,72 +49,79 @@ def calcular_ultimos_adjudicados(inscripciones_data):
             ultimos[clave] = candidato
     return ultimos
 
-# Leer inscripciones.csv
-print("\n1. Leyendo inscripciones.csv...")
+# Leer adjudicacion.csv
+print("\n1. Leyendo adjudicacion.csv...")
 inscripciones_data = []
 inscripciones_por_alumno = {}
 materias_comisiones = {}
 alumnos_validos = set()
 datos_alumnos = {}
 
-if os.path.exists('inscripciones.csv'):
-    codif2 = detectar_codificacion('inscripciones.csv')
-    with open('inscripciones.csv', 'r', encoding=codif2) as f:
-        reader = csv.DictReader(f, delimiter=';')
-        for row in reader:
-            try:
-                dni = int(row['dni'])
-                materia = row['actividades'].strip()
-                comision = row['comision'].strip()
-                estado = row.get('estado', '').strip()
-                apellido_nombre = row.get('apellido_y_nombre', '')
-                
-                alumnos_validos.add(dni)
-                
-                if dni not in datos_alumnos:
-                    datos_alumnos[dni] = {
-                        'apellido_nombre': apellido_nombre,
-                        'dni': dni
-                    }
-                
-                if materia not in materias_comisiones:
-                    materias_comisiones[materia] = set()
-                materias_comisiones[materia].add(comision)
-                
-                inscripcion = {
-                    'dni': dni,
-                    'apellido_nombre': apellido_nombre,
-                    'actividades': materia,
-                    'comision': comision,
-                    'estado': estado,
-                    'descripcion_rechazo': row.get('descripcion_rechazo', '').strip(),
-                    'cant_aprobadas': int(row.get('cant_aprobadas', 0) or 0),
-                    'promedio': float(str(row.get('promedio', '0')).replace(',', '.')),
-                    'anio_ingreso': int(row.get('anio_ingreso', 0) or 0)
-                }
-                inscripciones_data.append(inscripcion)
-                
-                clave_alumno = f"{dni}|{materia}"
-                if clave_alumno not in inscripciones_por_alumno:
-                    inscripciones_por_alumno[clave_alumno] = []
-                inscripciones_por_alumno[clave_alumno].append(inscripcion)
-            except Exception as e:
-                pass
+if not os.path.exists('adjudicacion.csv'):
+    raise FileNotFoundError("No se encontró adjudicacion.csv")
+
+codif2 = detectar_codificacion('adjudicacion.csv')
+with open('adjudicacion.csv', 'r', encoding=codif2, newline='') as f:
+    reader = csv.DictReader(f)
+    columnas = {'legajo', 'actividades', 'comision', 'estado', 'apellido_y_nombre',
+                'cant_aprobadas', 'promedio', 'anio_ingreso'}
+    faltantes = columnas - set(reader.fieldnames or [])
+    if faltantes:
+        raise ValueError(f"Faltan columnas en adjudicacion.csv: {', '.join(sorted(faltantes))}")
+    for linea, row in enumerate(reader, start=2):
+        try:
+            legajo = html.unescape(row['legajo']).replace('\u200b', '').strip()
+            materia = row['actividades'].strip()
+            comision = row['comision'].strip()
+            estado = row.get('estado', '').strip()
+            estado = {'Aceptado': 'Aceptada', 'Rechazado': 'Rechazada'}.get(estado, estado)
+            apellido_nombre = row.get('apellido_y_nombre', '').strip()
+            if not legajo or not materia or not comision or not apellido_nombre:
+                raise ValueError("legajo, materia, comisión o nombre vacío")
+
+            alumnos_validos.add(legajo)
+
+            if legajo in datos_alumnos and datos_alumnos[legajo]['apellido_nombre'] != apellido_nombre:
+                raise ValueError("el legajo corresponde a nombres distintos")
+            datos_alumnos[legajo] = {'apellido_nombre': apellido_nombre}
+
+            if materia not in materias_comisiones:
+                materias_comisiones[materia] = set()
+            materias_comisiones[materia].add(comision)
+
+            inscripcion = {
+                'apellido_nombre': apellido_nombre,
+                'actividades': materia,
+                'comision': comision,
+                'estado': estado,
+                'descripcion_rechazo': row.get('descripcion_rechazo', '').strip(),
+                'cant_aprobadas': int(row.get('cant_aprobadas', 0) or 0),
+                'promedio': float(str(row.get('promedio', '0')).replace(',', '.')),
+                'anio_ingreso': int(row.get('anio_ingreso', 0) or 0)
+            }
+            inscripciones_data.append(inscripcion)
+
+            clave_alumno = f"{legajo}|{materia}"
+            if clave_alumno not in inscripciones_por_alumno:
+                inscripciones_por_alumno[clave_alumno] = []
+            inscripciones_por_alumno[clave_alumno].append(inscripcion)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"Error en adjudicacion.csv, línea {linea}: {e}") from e
 
 for materia in materias_comisiones:
     materias_comisiones[materia] = sorted(list(materias_comisiones[materia]))
 
 ultimos_adjudicados = calcular_ultimos_adjudicados(inscripciones_data)
-print(f"  ✅ Calculados {len(ultimos_adjudicados)} últimos adjudicados por comisión")
+print(f"  Calculados {len(ultimos_adjudicados)} últimos adjudicados por comisión")
 
 # Calcular estadísticas por alumno
 estadisticas_alumnos = {}
-for dni in alumnos_validos:
+for legajo in alumnos_validos:
     materias_del_alumno = set()
     materias_adjudicadas = set()
     
     for clave, inscs in inscripciones_por_alumno.items():
-        if clave.startswith(str(dni) + "|"):
+        if clave.startswith(legajo + "|"):
             for insc in inscs:
                 materia = insc['actividades']
                 materias_del_alumno.add(materia)
@@ -124,15 +131,15 @@ for dni in alumnos_validos:
     total_materias = len(materias_del_alumno)
     adjudicadas = len(materias_adjudicadas)
     
-    estadisticas_alumnos[dni] = {
+    estadisticas_alumnos[legajo] = {
         'materias_inscriptas': total_materias,
         'materias_adjudicadas': adjudicadas,
         'tasa_exito': round(adjudicadas / total_materias * 100, 1) if total_materias > 0 else 0
     }
 
-print(f"  ✅ Leídos {len(inscripciones_data)} inscripciones")
-print(f"  ✅ {len(materias_comisiones)} materias")
-print(f"  ✅ {len(alumnos_validos)} alumnos registrados en el sistema")
+print(f"  Leídas {len(inscripciones_data)} inscripciones")
+print(f"  {len(materias_comisiones)} materias")
+print(f"  {len(alumnos_validos)} alumnos registrados en el sistema")
 
 # Generar opciones
 materias_lista = sorted(list(materias_comisiones.keys()))
@@ -149,9 +156,9 @@ print("\n3. Generando consulta.html...")
 # Copiar logo.png si existe
 if os.path.exists('logo.png'):
     shutil.copy('logo.png', 'logo_unne.png')
-    print("  ✅ Logo copiado como 'logo_unne.png'")
+    print("  Logo copiado como 'logo_unne.png'")
 else:
-    print("  ⚠️ No se encontró logo.png")
+    print("  No se encontró logo.png")
 
 with open('consulta.html', 'w', encoding='utf-8') as f:
     f.write('''<!DOCTYPE html>
@@ -662,32 +669,6 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
             line-height: 1.4;
         }
         
-        .indicador-cupo {
-            margin-top: 15px;
-            padding: 12px;
-            border-radius: 10px;
-            text-align: center;
-            font-weight: bold;
-        }
-        
-        .indicador-cupo-ok {
-            background: #e8f5e9;
-            color: #2e7d32;
-            border: 1px solid #4caf50;
-        }
-        
-        .indicador-cupo-warning {
-            background: #fff3e0;
-            color: #e65100;
-            border: 1px solid #ff9800;
-        }
-        
-        .indicador-cupo-limit {
-            background: #ffebee;
-            color: #c62828;
-            border: 1px solid #f44336;
-        }
-        
         .modal {
             display: none;
             position: fixed;
@@ -829,10 +810,16 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
         }
         
         .aviso-archivo {
-            font-size: 11px;
-            text-align: center;
             margin-top: 20px;
-            color: var(--aviso-text, #999);
+            padding: 16px 18px;
+            border: 1px solid #e6b23c;
+            border-left: 5px solid #c47b00;
+            border-radius: 10px;
+            background: #fff6db;
+            color: #603900;
+            font-size: 15px;
+            font-weight: 600;
+            line-height: 1.5;
         }
         
         @media (max-width: 600px) {
@@ -883,13 +870,13 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
         <h2>🔐 Acceso al sistema</h2>
         <div class="error-mensaje" id="loginError"></div>
         <div class="campo">
-            <label>📄 DNI (usuario)</label>
-            <input type="number" id="loginDni" placeholder="Ej: 33456789" required>
+            <label for="loginLegajo">📄 Legajo (usuario)</label>
+            <input type="text" id="loginLegajo" autocomplete="username" required>
         </div>
         <div class="campo">
-            <label>🔑 Contraseña (últimos 6 dígitos del DNI)</label>
-            <input type="password" id="loginPassword" placeholder="Ej: 456789" required>
-            <small style="color: var(--text-secondary); display: block; margin-top: 5px;">Tu contraseña son los últimos 6 dígitos de tu DNI</small>
+            <label for="loginPassword">🔑 Contraseña (legajo)</label>
+            <input type="password" id="loginPassword" autocomplete="current-password" required>
+            <small style="color: var(--text-secondary); display: block; margin-top: 5px;">Tu usuario y contraseña son tu legajo completo</small>
         </div>
         <button onclick="iniciarSesion()">🔓 Ingresar</button>
     </div>
@@ -909,7 +896,7 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
             <div class="loading" id="loading"><div class="cargando"></div><p>Consultando...</p></div>
             <div class="resultado" id="resultado"></div>
         </div>
-        <div class="info-destacada"><div class="info-card"><div class="info-card-header"><span class="info-icon">📌</span><span class="info-title">¿Cómo se adjudican las materias?</span></div><div class="info-card-body"><ol class="info-lista"><li><strong>1° criterio:</strong> Mayor cantidad de materias aprobadas</li><li><strong>2° criterio:</strong> Mayor promedio de calificaciones</li></ol></div></div><div class="info-card info-card-warning"><div class="info-card-header"><span class="info-icon">⚠️</span><span class="info-title">Límite de adjudicación por alumno</span></div><div class="info-card-body"><p>📌 <strong>Cupo máximo: 4 (cuatro) materias por alumno</strong></p><p>Una vez alcanzado este límite, el alumno no podrá ser adjudicado en más materias, incluso si cumple con el orden de mérito. Las restantes serán rechazadas automáticamente.</p><div id="indicadorCupo" class="indicador-cupo" style="display: none;"></div></div></div></div>
+        <div class="info-destacada"><div class="info-card"><div class="info-card-header"><span class="info-icon">📌</span><span class="info-title">¿Cómo se adjudican las materias?</span></div><div class="info-card-body"><ol class="info-lista"><li><strong>1° criterio:</strong> Mayor cantidad de materias aprobadas</li><li><strong>2° criterio:</strong> Mayor promedio de calificaciones</li></ol></div></div><div class="info-card info-card-warning"><div class="info-card-header"><span class="info-icon">⚠️</span><span class="info-title">Límite de adjudicación por alumno</span></div><div class="info-card-body"><p>📌 <strong>Cupo máximo: 4 (cuatro) materias por alumno</strong></p><p>Una vez alcanzado este límite, el alumno no podrá ser adjudicado en más materias, incluso si cumple con el orden de mérito. Las restantes serán rechazadas automáticamente.</p></div></div></div>
         <div class="aviso-archivo">💡 En caso de igual mérito con el último adjudicado, se generará un código único para tu reclamo.</div><hr><button class="logout-btn" onclick="cerrarSesion()">🚪 Cerrar sesión</button>
     </div>
 </div>
@@ -924,7 +911,6 @@ let usuarioActual = null, filtroActual = 'inscripto', ultimoResultadoHTML = '', 
 const materiaInput = document.getElementById('materiaInput'), comisionSelect = document.getElementById('comision'), form = document.getElementById('consultaForm'), resultadoDiv = document.getElementById('resultado'), loadingDiv = document.getElementById('loading'), loginBox = document.getElementById('loginBox'), consultaSection = document.getElementById('consultaSection'), infoAlumno = document.getElementById('infoAlumno');
 
 function validarConsulta() { const m=materiaInput.value.trim(), mv=m!==''&&comisionesPorMateria[m]!==undefined, cv=comisionSelect.value!=='', b=document.querySelector('#consultaForm button[type="submit"]'); if(mv&&cv){ b.disabled=false; b.style.opacity='1'; b.style.cursor='pointer'; }else{ b.disabled=true; b.style.opacity='0.5'; b.style.cursor='not-allowed'; } }
-function actualizarIndicadorCupo() { if(!usuarioActual) return; const s=estadisticasAlumnos[usuarioActual]; if(!s) return; const a=s.materias_adjudicadas||0, cupo=4, r=cupo-a, c=document.getElementById('indicadorCupo'); if(!c) return; let html='', cls=''; if(a===0){ html='📌 Aún no tienes materias adjudicadas. Podés ser adjudicado en hasta <strong>'+cupo+'</strong> materias.'; cls='indicador-cupo-ok'; }else if(a<cupo){ html='✅ Llevas <strong>'+a+'</strong> materia'+(a!==1?'s':'')+' adjudicada'+(a!==1?'s':'')+'. Te quedan <strong>'+r+'</strong> cupo'+(r!==1?'s':'')+'.'; cls='indicador-cupo-ok'; }else if(a===cupo){ html='⚠️ <strong>Has alcanzado el límite máximo de '+cupo+' materias adjudicadas.</strong> No podrás ser adjudicado en más materias este período.'; cls='indicador-cupo-warning'; }else{ html='🚫 <strong>Has superado el límite de '+cupo+' materias ('+a+' adjudicadas).</strong> Contactá al Departamento de Alumnos.'; cls='indicador-cupo-limit'; } c.innerHTML='<div class="indicador-cupo '+cls+'">'+html+'</div>'; c.style.display='block'; }
 function cargarEstadisticas() { 
     const s=estadisticasAlumnos[usuarioActual]; 
     if(!s) return; 
@@ -948,24 +934,24 @@ function filtrarMaterias(materias) {
 }
 function actualizarListaMaterias() { const cont=document.getElementById('listaMaterias'); if(!cont||!usuarioActual) return; let materias=Object.keys(comisionesPorMateria).sort(); materias=filtrarMaterias(materias); if(materias.length===0){ cont.innerHTML='<div style="text-align:center;padding:20px;color:var(--text-secondary);">No hay materias que coincidan con el filtro seleccionado</div>'; return; } cont.innerHTML=materias.map(m=>{ const ci=usuarioActual+"|"+m, ins=inscripcionesPorAlumno[ci]||[], ace=ins.some(i=>i.estado==="Aceptada"), rech=ins.some(i=>i.estado==="Rechazada"), insc=ins.length>0; let ind='', cls=''; if(ace){ const ca=ins.find(i=>i.estado==="Aceptada").comision; ind='✅ Adjudicada (Com. '+ca+')'; cls='indicador-aceptada'; }else if(rech){ ind='❌ Rechazada'; cls='indicador-rechazada'; }else if(insc){ ind='⏳ Inscripto (pendiente)'; cls='indicador-pendiente'; }else{ ind='📋 No inscripto'; cls='indicador-no-inscripto'; } return '<div class="materia-item" onclick="seleccionarMateria(\\''+m.replace(/'/g,"\\'")+'\\')"><span class="materia-nombre">'+m+'</span><span class="materia-indicador '+cls+'">'+ind+'</span></div>'; }).join(''); }
 function seleccionarMateria(m) { materiaInput.value=m; actualizarComisiones(); setTimeout(()=>{ const ci=usuarioActual+"|"+m, ins=inscripcionesPorAlumno[ci]||[], adj=ins.find(i=>i.estado==="Aceptada"); if(adj&&comisionSelect.querySelector('option[value="'+adj.comision+'"]')){ comisionSelect.value=adj.comision; comisionSelect.style.transition='all 0.3s'; comisionSelect.style.backgroundColor='rgba(76,175,80,0.3)'; setTimeout(()=>{ comisionSelect.style.backgroundColor=''; },1000); } },150); materiaInput.focus(); }
-function iniciarSesion() { const dni=parseInt(document.getElementById('loginDni').value), pwd=document.getElementById('loginPassword').value, err=document.getElementById('loginError'); if(!dni||isNaN(dni)){ err.style.display='block'; err.textContent='❌ Ingresá un DNI válido'; return; } if(!alumnosValidos.has(dni)){ err.style.display='block'; err.textContent='❌ DNI no registrado en el sistema.'; return; } const pwdEsp=dni.toString().slice(-6); if(pwd!==pwdEsp){ err.style.display='block'; err.textContent='❌ Contraseña incorrecta.'; return; } usuarioActual=dni; err.style.display='none'; const a=datosAlumnos[dni]||{apellido_nombre:'Alumno',dni:dni}; infoAlumno.innerHTML='✅ Sesión iniciada como: <strong>'+a.apellido_nombre+'</strong> (DNI: '+dni+')'; infoAlumno.style.display='block'; loginBox.style.display='none'; consultaSection.classList.add('mostrar'); document.getElementById('loginDni').value=''; document.getElementById('loginPassword').value=''; setFiltro('inscripto'); actualizarIndicadorCupo(); cargarEstadisticas(); const bc=document.querySelector('#consultaForm button[type="submit"]'); if(bc){ bc.disabled=true; bc.style.opacity='0.5'; bc.style.cursor='not-allowed'; } }
+function iniciarSesion() { const legajo=document.getElementById('loginLegajo').value.trim(), pwd=document.getElementById('loginPassword').value, err=document.getElementById('loginError'); if(!legajo){ err.style.display='block'; err.textContent='❌ Ingresá tu legajo'; return; } if(!alumnosValidos.has(legajo)){ err.style.display='block'; err.textContent='❌ Legajo no registrado en el sistema.'; return; } if(pwd!==legajo){ err.style.display='block'; err.textContent='❌ Contraseña incorrecta.'; return; } usuarioActual=legajo; err.style.display='none'; const a=datosAlumnos[legajo]; infoAlumno.textContent='✅ Sesión iniciada como: '+a.apellido_nombre+' (Legajo: '+legajo+')'; infoAlumno.style.display='block'; loginBox.style.display='none'; consultaSection.classList.add('mostrar'); document.getElementById('loginLegajo').value=''; document.getElementById('loginPassword').value=''; setFiltro('inscripto'); cargarEstadisticas(); const bc=document.querySelector('#consultaForm button[type="submit"]'); if(bc){ bc.disabled=true; bc.style.opacity='0.5'; bc.style.cursor='not-allowed'; } }
 function cerrarSesion() { usuarioActual=null; loginBox.style.display='block'; consultaSection.classList.remove('mostrar'); infoAlumno.style.display='none'; resultadoDiv.classList.remove('mostrar'); materiaInput.value=''; comisionSelect.innerHTML='<option value="">Primero seleccioná una materia</option>'; comisionSelect.disabled=true; document.getElementById('estadisticasAlumno').style.display='none'; ultimoResultadoHTML=''; }
-function generarCodigo(dni,m,c) { const f=new Date(), ts=f.getFullYear()+String(f.getMonth()+1).padStart(2,'0')+String(f.getDate()).padStart(2,'0')+String(f.getHours()).padStart(2,'0')+String(f.getMinutes()).padStart(2,'0')+String(f.getSeconds()).padStart(2,'0'), hash=Math.random().toString(36).substring(2,8).toUpperCase(); return 'REV-'+ts+'-'+hash; }
+function generarCodigo() { const f=new Date(), ts=f.getFullYear()+String(f.getMonth()+1).padStart(2,'0')+String(f.getDate()).padStart(2,'0')+String(f.getHours()).padStart(2,'0')+String(f.getMinutes()).padStart(2,'0')+String(f.getSeconds()).padStart(2,'0'), hash=Math.random().toString(36).substring(2,8).toUpperCase(); return 'REV-'+ts+'-'+hash; }
 function copiarCodigo(cod) { navigator.clipboard.writeText(cod).then(()=>{ const btn=event.target, ot=btn.textContent; btn.textContent='✅ Copiado!'; setTimeout(()=>{ btn.textContent=ot; },2000); }); }
-function mostrarDetalleUltimoAdjudicado(m,c) { const clave=m+"|"+c, ult=ultimosAdjudicados[clave]; if(!ult){ alert('No hay información del último adjudicado'); return; } const dniStr=ult.dni.toString(), dniMost=dniStr.slice(0,-4)+'****'; const mh='<div id="modalDetalle" class="modal"><div class="modal-contenido"><div class="modal-header"><h3>📋 Detalle del último alumno adjudicado</h3><span class="modal-close" onclick="cerrarModal()">&times;</span></div><div class="modal-body"><table class="tabla-detalle"><tr><td><strong>👤 Alumno:</strong></td><td>'+ult.apellido_nombre+'</td><tr><tr><strong>🆔 DNI:</strong></td><td>'+dniMost+'</td></tr><tr><strong>📚 Materias aprobadas:</strong></td><td>'+ult.cant_aprobadas+'</td></tr><tr><strong>📈 Promedio:</strong></td><td>'+ult.promedio+'</td></tr><tr><strong>📅 Año de ingreso:</strong></td><td>'+ult.anio_ingreso+'</td></tr></tr><div class="modal-aviso">ℹ️ Orden de mérito: 1° materias aprobadas, 2° promedio, 3° año de ingreso (más antiguo primero).</div></div><div class="modal-footer"><button onclick="cerrarModal()">Cerrar</button></div></div></div>'; const ex=document.getElementById('modalDetalle'); if(ex) ex.remove(); document.body.insertAdjacentHTML('beforeend',mh); const mod=document.getElementById('modalDetalle'); setTimeout(()=>{ mod.classList.add('mostrar'); },10); }
+function mostrarDetalleUltimoAdjudicado(m,c) { const clave=m+"|"+c, ult=ultimosAdjudicados[clave]; if(!ult){ alert('No hay información del último adjudicado'); return; } const mh='<div id="modalDetalle" class="modal"><div class="modal-contenido"><div class="modal-header"><h3>📋 Detalle del último alumno adjudicado</h3><span class="modal-close" onclick="cerrarModal()">&times;</span></div><div class="modal-body"><table class="tabla-detalle"><tr><td><strong>👤 Alumno:</strong></td><td>'+ult.apellido_nombre+'</td></tr><tr><td><strong>📚 Materias aprobadas:</strong></td><td>'+ult.cant_aprobadas+'</td></tr><tr><td><strong>📈 Promedio:</strong></td><td>'+ult.promedio+'</td></tr><tr><td><strong>📅 Año de ingreso:</strong></td><td>'+ult.anio_ingreso+'</td></tr></table><div class="modal-aviso">ℹ️ Orden de mérito: 1° materias aprobadas, 2° promedio, 3° año de ingreso (más antiguo primero).</div></div><div class="modal-footer"><button onclick="cerrarModal()">Cerrar</button></div></div></div>'; const ex=document.getElementById('modalDetalle'); if(ex) ex.remove(); document.body.insertAdjacentHTML('beforeend',mh); const mod=document.getElementById('modalDetalle'); setTimeout(()=>{ mod.classList.add('mostrar'); },10); }
 function cerrarModal() { const m=document.getElementById('modalDetalle'); if(m){ m.classList.remove('mostrar'); setTimeout(()=>m.remove(),300); } }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') cerrarModal(); });
 function actualizarComisiones() { const m=materiaInput.value.trim(), cs=comisionesPorMateria[m]||[]; comisionSelect.innerHTML='<option value="">Seleccioná una comisión</option>'; if(cs.length===0){ comisionSelect.disabled=true; comisionSelect.innerHTML='<option value="">No hay comisiones para esta materia</option>'; }else{ comisionSelect.disabled=false; cs.forEach(c=>{ const op=document.createElement('option'); op.value=c; op.textContent=c; comisionSelect.appendChild(op); }); } validarConsulta(); }
 materiaInput.addEventListener('change',actualizarComisiones);
 materiaInput.addEventListener('input',function(){ const m=this.value.trim(); if(!comisionesPorMateria[m]){ comisionSelect.disabled=true; comisionSelect.innerHTML='<option value="">Seleccioná una materia válida</option>'; } validarConsulta(); });
 comisionSelect.addEventListener('change',validarConsulta);
-function solicitarRevision() { if(!ultimaRevision) return; const d=ultimaRevision, cuerpo="CÓDIGO DE CONSULTA: "+d.codigo+"\\n\\nDATOS DEL ALUMNO:\\nDNI: "+d.dni+"\\nMateria: "+d.materia+"\\nComisión consultada: "+d.comision+"\\nMaterias aprobadas: "+d.cantMaterias+"\\nPromedio: "+d.promedio+"\\n\\nDATOS DEL ÚLTIMO ADJUDICADO:\\nMaterias aprobadas: "+d.corteMaterias+"\\nPromedio: "+d.cortePromedio+"\\n\\nMotivo: El alumno tiene EXACTAMENTE el mismo mérito que el último adjudicado.\\nSe solicita revisión del caso por posible desempate por año de ingreso u otro criterio.\\n\\nFecha de consulta: "+new Date().toLocaleString()+"\\n\\n--\\nEste mensaje fue generado automáticamente."; window.location.href="mailto:departamento.alumnos@facultad.edu.ar?subject=Revisi%C3%B3n de Adjudicaci%C3%B3n - "+encodeURIComponent(d.codigo)+"&body="+encodeURIComponent(cuerpo); }
-function realizarConsulta() { if(!usuarioActual){ alert('Debes iniciar sesión primero'); return; } const d=usuarioActual, m=materiaInput.value.trim(), c=comisionSelect.value; if(!m||!comisionesPorMateria[m]){ mostrarError('Seleccioná una materia válida'); return; } if(!c){ mostrarError('Seleccioná una comisión'); return; } loadingDiv.style.display='block'; resultadoDiv.classList.remove('mostrar'); setTimeout(()=>{ const r=consultar(d,m,c); loadingDiv.style.display='none'; resultadoDiv.innerHTML=r.html; resultadoDiv.className='resultado mostrar '+r.tipo; ultimoResultadoHTML=r.html; actualizarIndicadorCupo(); if(r.datosRevision) ultimaRevision=r.datosRevision; },200); }
+function solicitarRevision() { if(!ultimaRevision) return; const d=ultimaRevision, cuerpo="CÓDIGO DE CONSULTA: "+d.codigo+"\\n\\nDATOS DEL ALUMNO:\\nLegajo: "+d.legajo+"\\nMateria: "+d.materia+"\\nComisión consultada: "+d.comision+"\\nMaterias aprobadas: "+d.cantMaterias+"\\nPromedio: "+d.promedio+"\\n\\nDATOS DEL ÚLTIMO ADJUDICADO:\\nMaterias aprobadas: "+d.corteMaterias+"\\nPromedio: "+d.cortePromedio+"\\n\\nMotivo: El alumno tiene EXACTAMENTE el mismo mérito que el último adjudicado.\\nSe solicita revisión del caso por posible desempate por año de ingreso u otro criterio.\\n\\nFecha de consulta: "+new Date().toLocaleString()+"\\n\\n--\\nEste mensaje fue generado automáticamente."; window.location.href="mailto:departamento.alumnos@facultad.edu.ar?subject=Revisi%C3%B3n de Adjudicaci%C3%B3n - "+encodeURIComponent(d.codigo)+"&body="+encodeURIComponent(cuerpo); }
+function realizarConsulta() { if(!usuarioActual){ alert('Debes iniciar sesión primero'); return; } const d=usuarioActual, m=materiaInput.value.trim(), c=comisionSelect.value; if(!m||!comisionesPorMateria[m]){ mostrarError('Seleccioná una materia válida'); return; } if(!c){ mostrarError('Seleccioná una comisión'); return; } loadingDiv.style.display='block'; resultadoDiv.classList.remove('mostrar'); setTimeout(()=>{ const r=consultar(d,m,c); loadingDiv.style.display='none'; resultadoDiv.innerHTML=r.html; resultadoDiv.className='resultado mostrar '+r.tipo; ultimoResultadoHTML=r.html; if(r.datosRevision) ultimaRevision=r.datosRevision; },200); }
 form.addEventListener('submit',e=>{ e.preventDefault(); realizarConsulta(); });
 function getInscripcionesDeAlumno(d,m) { return inscripcionesPorAlumno[d+"|"+m]||[]; }
 function getUltimoAdjudicado(m,c) { return ultimosAdjudicados[m+"|"+c]||null; }
-function consultar(dni,materia,comision) {
-    const inscAlumno=getInscripcionesDeAlumno(dni,materia);
+function consultar(legajo,materia,comision) {
+    const inscAlumno=getInscripcionesDeAlumno(legajo,materia);
     if(inscAlumno.length===0) return {tipo:'no-inscripto', html:'<h3>❌ No te inscribiste en esta materia</h3><p><strong>Materia:</strong> '+materia+'</p><div class="motivo">No registramos tu inscripción.</div>'};
     const inscEstaComision=inscAlumno.find(i=>i.comision===comision);
     if(!inscEstaComision){
@@ -976,21 +962,23 @@ function consultar(dni,materia,comision) {
     const ultimo=getUltimoAdjudicado(materia,comision);
     if(inscEstaComision.estado==="Aceptada") return {tipo:'aceptada', html:'<h3>✅ ¡Felicitaciones! Te adjudicaron la materia</h3><p><strong>Materia:</strong> '+materia+'</p><p><strong>Comisión:</strong> '+comision+'</p><div class="datos-alumno"><strong>📊 Tus datos:</strong><br>📚 '+inscEstaComision.cant_aprobadas+' materias aprobadas<br>📈 Promedio: '+inscEstaComision.promedio+'</div>'};
     if(ultimo){
-        const mismoMerito=(inscEstaComision.cant_aprobadas===ultimo.cant_aprobadas)&&(Math.abs(inscEstaComision.promedio-ultimo.promedio)<0.01);
+        const mismoMerito=(inscEstaComision.cant_aprobadas===ultimo.cant_aprobadas)&&(inscEstaComision.promedio===ultimo.promedio);
         let motivo=inscEstaComision.descripcion_rechazo, boton='', codigoHtml='', datosRev=null;
         const btnDetalle='<button class="btn-detalle" onclick="mostrarDetalleUltimoAdjudicado(\\''+materia+'\\',\\''+comision+'\\')">📋 Ver detalle del último adjudicado</button>';
         if(mismoMerito){
-            const cod=generarCodigo(dni,materia,comision);
+            const cod=generarCodigo();
             motivo='⚠️ CASO LÍMITE: Tienes EXACTAMENTE el mismo mérito que el último alumno adjudicado. Es posible que el desempate se haya realizado por año de ingreso u otro criterio.';
             boton='<button class="btn-revision" onclick="solicitarRevision()">📧 Solicitar revisión del caso</button>';
             codigoHtml='<div class="codigo-consulta"><span>🔑 CÓDIGO ÚNICO DE CONSULTA</span><div><span class="codigo-texto">'+cod+'</span><button class="btn-copiar" onclick="copiarCodigo(\\''+cod+'\\')">📋 Copiar</button></div></div>';
-            datosRev={codigo:cod,dni:dni,materia:materia,comision:comision,cantMaterias:inscEstaComision.cant_aprobadas,promedio:inscEstaComision.promedio,corteMaterias:ultimo.cant_aprobadas,cortePromedio:ultimo.promedio};
+            datosRev={codigo:cod,legajo:legajo,materia:materia,comision:comision,cantMaterias:inscEstaComision.cant_aprobadas,promedio:inscEstaComision.promedio,corteMaterias:ultimo.cant_aprobadas,cortePromedio:ultimo.promedio};
+        }else if(inscEstaComision.cant_aprobadas===ultimo.cant_aprobadas&&inscEstaComision.promedio<ultimo.promedio){
+            const comparacion='Tienes el mismo número de materias ('+inscEstaComision.cant_aprobadas+'), pero tu promedio ('+inscEstaComision.promedio+') es menor al del último adjudicado ('+ultimo.promedio+').';
+            motivo=motivo ? motivo+'<br><br>'+comparacion : comparacion;
         }else if(!motivo){
             if(inscEstaComision.cant_aprobadas<ultimo.cant_aprobadas) motivo='Tienes '+inscEstaComision.cant_aprobadas+' materias aprobadas, pero el último adjudicado tiene '+ultimo.cant_aprobadas+'.';
-            else if(inscEstaComision.cant_aprobadas===ultimo.cant_aprobadas&&inscEstaComision.promedio<ultimo.promedio) motivo='Tienes el mismo número de materias ('+inscEstaComision.cant_aprobadas+') pero tu promedio ('+inscEstaComision.promedio+') es menor al corte ('+ultimo.promedio+').';
             else motivo='Tienes '+inscEstaComision.cant_aprobadas+' materias y promedio '+inscEstaComision.promedio+', pero el último adjudicado tiene '+ultimo.cant_aprobadas+' materias y promedio '+ultimo.promedio+'.';
         }
-        return {tipo:'rechazada', datosRevision:datosRev, html:codigoHtml+'<h3>⚠️ No te adjudicaron '+materia+' - Comisión '+comision+'</h3><div class="comparacion"><div class="tu-merito"><strong>📊 TUS DATOS</strong><br><span class="numero">'+inscEstaComision.cant_aprobadas+'</span> materias<br><span class="numero">'+inscEstaComision.promedio+'</span> promedio</div><div class="corte"><strong>🎯 ÚLTIMO ADJUDICADO</strong><br><span class="numero">'+ultimo.cant_aprobadas+'</span> materias<br><span class="numero">'+ultimo.promedio+'</span> promedio</div></div><div class="motivo"><strong>📋 Motivo:</strong><br>'+motivo+'</div><div class="botonera">'+btnDetalle+boton+'</div><hr><p><strong>📌 ¿Cómo se adjudica?</strong><br>Primero por cantidad de materias aprobadas, luego por promedio.</p>'};
+        return {tipo:'rechazada', datosRevision:datosRev, html:codigoHtml+'<h3>⚠️ No te adjudicaron '+materia+' - Comisión '+comision+'</h3><div class="comparacion"><div class="tu-merito"><strong>📊 TUS DATOS</strong><br><span class="numero">'+inscEstaComision.cant_aprobadas+'</span> materias<br><span class="numero">'+inscEstaComision.promedio+'</span> promedio</div><div class="corte"><strong>🎯 ÚLTIMO ADJUDICADO</strong><br><span class="numero">'+ultimo.cant_aprobadas+'</span> materias<br><span class="numero">'+ultimo.promedio+'</span> promedio</div></div><div class="motivo"><strong>📋 Motivo:</strong><br>'+motivo+'</div><div class="botonera">'+btnDetalle+boton+'</div>'};
     }
     return {tipo:'rechazada', html:'<h3>⚠️ No te adjudicaron la materia</h3><p><strong>Materia:</strong> '+materia+' - Comisión '+comision+'</p><div class="datos-alumno">📚 '+inscEstaComision.cant_aprobadas+' materias | 📈 Promedio: '+inscEstaComision.promedio+'</div><div class="motivo">'+(inscEstaComision.descripcion_rechazo||"Consultá con el Departamento de Alumnos.")+'</div>'};
 }
@@ -1000,15 +988,16 @@ actualizarComisiones();
 </body>
 </html>''')
 
-print("\n✅ consulta.html generado correctamente")
+shutil.copyfile('consulta.html', 'index.html')
+print("\nconsulta.html e index.html generados correctamente")
 print("\n" + "=" * 60)
 print("¡LISTO! Abrí consulta.html en el navegador")
-print("\n📌 Características finales:")
-print("   🔐 Login con DNI y últimos 6 dígitos")
-print("   📊 Estadísticas visibles automáticamente al ingresar")
-print("   🔎 Búsqueda por código de materia")
-print("   🎯 Selección automática de comisión en materias adjudicadas")
-print("   ⚠️ Indicador de cupo (máximo 4 materias)")
-print("   🔘 Botón consultar desactivado hasta seleccionar materia y comisión")
-print("   🎨 Filtros: Inscripto / Adjudicada / Rechazada (sin 'Todos' ni 'Pendiente')")
-print("   🚫 Eliminados: modo oscuro, historial, PDF, botón de estadísticas")
+print("\nCaracterísticas finales:")
+print("   Usuario y contraseña: legajo completo")
+print("   Estadísticas visibles automáticamente al ingresar")
+print("   Búsqueda por código de materia")
+print("   Selección automática de comisión en materias adjudicadas")
+print("   Indicador de cupo (máximo 4 materias)")
+print("   Botón consultar desactivado hasta seleccionar materia y comisión")
+print("   Filtros: Inscripto / Adjudicada / Rechazada (sin 'Todos' ni 'Pendiente')")
+print("   Eliminados: modo oscuro, historial, PDF, botón de estadísticas")

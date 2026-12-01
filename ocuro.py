@@ -73,7 +73,8 @@ if os.path.exists('inscripciones.csv'):
                     'actividades': materia,
                     'comision': comision,
                     'estado': estado,
-                    'descripcion_rechazo': row.get('descripcion_rechazo', '').strip(),
+                    'descripcion_rechazo': row.get('motivo_rechazo', row.get('descripcion_rechazo', '')).strip(),
+                    'materia_superpuesta': row.get('materia_superpuesta', '').strip(),
                     'cant_aprobadas': int(row.get('cant_aprobadas', 0) or 0),
                     'promedio': float(str(row.get('promedio', '0')).replace(',', '.')),
                     'anio_ingreso': int(row.get('anio_ingreso', 0) or 0)
@@ -622,6 +623,9 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
                         corteMaterias: ultimo.cant_aprobadas,
                         cortePromedio: ultimo.promedio
                     };
+                } else if (motivoTexto && motivoTexto.toLowerCase().indexOf('superposicion') !== -1 && inscripcionEstaComision.materia_superpuesta) {
+                    const materiasSup = inscripcionEstaComision.materia_superpuesta;
+                    motivoTexto = motivoTexto + '<br><br>🔀 <strong>Materias en conflicto horario:</strong><br><span style=\\"font-size:0.9em;color:#d84315;\\">' + materiasSup.split('/').map(function(m) { return '• ' + m.trim(); }).join('<br>') + '</span>';
                 } else if (!motivoTexto) {
                     if (inscripcionEstaComision.cant_aprobadas < ultimo.cant_aprobadas) {
                         motivoTexto = 'Tienes ' + inscripcionEstaComision.cant_aprobadas + ' materias aprobadas, pero el último alumno adjudicado tiene ' + ultimo.cant_aprobadas + ' materias. No alcanzaste el orden de mérito.';
@@ -656,7 +660,7 @@ with open('consulta.html', 'w', encoding='utf-8') as f:
                 html: '<h3>⚠️ No te adjudicaron la materia</h3>' +
                     '<p><strong>Materia:</strong> ' + materia + ' - Comisión ' + comision + '</p>' +
                     '<div class="datos-alumno">📚 ' + inscripcionEstaComision.cant_aprobadas + ' materias | 📈 Promedio: ' + inscripcionEstaComision.promedio + '</div>' +
-                    '<div class="motivo">' + (inscripcionEstaComision.descripcion_rechazo || "Consultá con el Departamento de Alumnos.") + '</div>'
+                    '<div class="motivo">' + (function() { var m = inscripcionEstaComision.descripcion_rechazo || "Consultá con el Departamento de Alumnos."; if (inscripcionEstaComision.descripcion_rechazo && inscripcionEstaComision.descripcion_rechazo.toLowerCase().indexOf("superposicion") !== -1 && inscripcionEstaComision.materia_superpuesta) { m += "<br><br>🔀 <strong>Materias en conflicto horario:</strong><br><span style=\\"font-size:0.9em;color:#d84315;\\">" + inscripcionEstaComision.materia_superpuesta.split("/").map(function(s) { return "• " + s.trim(); }).join("<br>") + "</span>"; } return m; })() + '</div>'
             };
         }
         

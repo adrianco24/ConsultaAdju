@@ -23,7 +23,9 @@ git push -uf origin main
 ## Paso 1
 
 ```
-actualizar el nuevo archivo inscripciones.csv Correspondiente a la adjudicacion
+Actualizar el archivo `adjudicacion.csv` correspondiente a la adjudicación.
+Debe ser un CSV separado por comas con la columna `legajo`, además de los datos
+de materia, comisión, estado y mérito.
 ```
 
 ## Paso 2
@@ -31,4 +33,10 @@ actualizar el nuevo archivo inscripciones.csv Correspondiente a la adjudicacion
 Ejecutar  python .\login.py
 
 ## Paso 3
-Ingresa consulta.html usuario dni contraseña los ultimos 6 digitos del dni
+Abrir `consulta.html` o publicar `index.html`. El usuario y la contraseña son el
+legajo completo, tal como figura en el archivo.
+
+**Importante:** la página es estática y contiene los datos de las consultas en
+el navegador. Como la contraseña coincide con el legajo, este acceso no protege
+la información frente a otras personas. Para garantizar la privacidad se necesita
+autenticación y consultas en un servidor.
