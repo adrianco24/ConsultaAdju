@@ -1,0 +1,27 @@
+services:
+  app:
+    build: .
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Definí APP_DOMAIN en .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Definí ADMIN_PASSWORD en .env}
+    volumes:
+      - datos:/data
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Definí APP_DOMAIN en .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+volumes:
+  datos:
+  caddy_data:
+  caddy_config:

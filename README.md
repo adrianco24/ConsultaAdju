@@ -33,10 +33,13 @@ de materia, comisión, estado y mérito.
 Ejecutar  python .\login.py
 
 ## Paso 3
-Abrir `consulta.html` o publicar `index.html`. El usuario y la contraseña son el
-legajo completo, tal como figura en el archivo.
+Para probar la consulta y la búsqueda administrativa de códigos, seguir la
+sección **Prueba local de administración** del [instructivo](INSTRUCTIVO.md).
+El usuario y la contraseña del alumno son el legajo completo.
 
-**Importante:** la página es estática y contiene los datos de las consultas en
-el navegador. Como la contraseña coincide con el legajo, este acceso no protege
-la información frente a otras personas. Para garantizar la privacidad se necesita
-autenticación y consultas en un servidor.
+También se incluye una configuración con Docker Compose para una **prueba con
+datos ficticios**. Consultá la sección de Docker del [instructivo](INSTRUCTIVO.md).
+
+**Importante:** la página contiene datos en el navegador y la contraseña del
+alumno coincide con el legajo; esto no protege la información. No publicar
+datos reales ni usar esta versión como sistema de producción.

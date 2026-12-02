@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Administración de revisiones</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f3f5f8; color: #202b3c; font: 16px Arial, sans-serif; }
+        main { max-width: 720px; margin: 40px auto; padding: 28px; background: white; border-radius: 12px; box-shadow: 0 3px 14px #0002; }
+        h1 { margin-top: 0; font-size: 24px; }
+        label { display: block; font-weight: bold; margin: 18px 0 7px; }
+        input { width: 100%; padding: 11px; border: 1px solid #aeb8c5; border-radius: 6px; font-size: 16px; }
+        button { margin-top: 18px; padding: 11px 18px; border: 0; border-radius: 6px; background: #234976; color: white; cursor: pointer; font-size: 16px; }
+        button.secondary { background: #616d7a; }
+        .error { color: #a71919; }
+        dl { display: grid; grid-template-columns: minmax(150px, 1fr) 2fr; gap: 10px; }
+        dt { font-weight: bold; }
+        dd { margin: 0; overflow-wrap: anywhere; }
+        @media (max-width: 500px) { main { margin: 15px; padding: 20px; } dl { display: block; } dd { margin: 5px 0 14px; } }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Administración de revisiones</h1>
+    <p>Ingresá un código de consulta para ver los datos guardados al generarlo.</p>
+    <p id="error" class="error" role="alert"></p>
+    <form id="login">
+        <label for="usuario">Usuario</label>
+        <input id="usuario" autocomplete="username" required>
+        <label for="password">Contraseña</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button>Ingresar</button>
+    </form>
+    <section id="busqueda" hidden>
+        <form id="form-busqueda">
+            <label for="codigo">Código de consulta</label>
+            <input id="codigo" required autocomplete="off">
+            <button>Buscar</button>
+        </form>
+        <div id="resultado" aria-live="polite"></div>
+        <hr>
+        <h2>Actualizar adjudicación</h2>
+        <p>El archivo nuevo reemplazará el CSV anterior y actualizará las consultas. Los códigos de revisión guardados se conservarán.</p>
+        <form id="form-carga">
+            <label for="archivo">Archivo CSV</label>
+            <input id="archivo" type="file" accept=".csv,text/csv" required>
+            <button id="cargar">Cargar y actualizar</button>
+        </form>
+        <p id="carga-estado" role="status"></p>
+        <button class="secondary" id="salir" type="button">Cerrar sesión</button>
+    </section>
+</main>
+<script>
+const error = document.getElementById('error');
+const login = document.getElementById('login');
+const busqueda = document.getElementById('busqueda');
+const resultado = document.getElementById('resultado');
+async function post(url, data) {
+    const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || 'No se pudo completar la operación.');
+    return body;
+}
+login.addEventListener('submit', async event => {
+    event.preventDefault();
+    error.textContent = '';
+    try {
+        await post('/api/admin/login', {usuario: document.getElementById('usuario').value, password: document.getElementById('password').value});
+        document.getElementById('password').value = '';
+        login.hidden = true;
+        busqueda.hidden = false;
+    } catch (e) { error.textContent = e.message; }
+});
+document.getElementById('form-busqueda').addEventListener('submit', async event => {
+    event.preventDefault();
+    error.textContent = '';
+    resultado.replaceChildren();
+    try {
+        const r = await post('/api/admin/buscar', {codigo: document.getElementById('codigo').value.trim().toUpperCase()});
+        const d = r.datos, u = d.ultimo_adjudicado;
+        const title = document.createElement('h2');
+        title.textContent = 'Datos de la consulta';
+        const list = document.createElement('dl');
+        for (const [label, value] of [
+            ['Código', r.codigo], ['Fecha de generación (UTC)', r.fecha], ['Legajo', d.legajo],
+            ['Alumno', d.alumno], ['Materia', d.materia], ['Comisión', d.comision],
+            ['Estado', d.estado], ['Motivo registrado', d.motivo || 'No informado'],
+            ['Materias aprobadas', d.materias_aprobadas], ['Promedio', d.promedio],
+            ['Año de ingreso', d.anio_ingreso], ['Último adjudicado', u.apellido_nombre],
+            ['Materias aprobadas del último adjudicado', u.cant_aprobadas],
+            ['Promedio del último adjudicado', u.promedio], ['Año de ingreso del último adjudicado', u.anio_ingreso]
+        ]) {
+            const dt = document.createElement('dt'), dd = document.createElement('dd');
+            dt.textContent = label;
+            dd.textContent = value;
+            list.append(dt, dd);
+        }
+        resultado.append(title, list);
+    } catch (e) { error.textContent = e.message; }
+});
+document.getElementById('form-carga').addEventListener('submit', async event => {
+    event.preventDefault();
+    const archivo = document.getElementById('archivo').files[0];
+    if (!archivo || !confirm('¿Reemplazar el archivo de adjudicación y actualizar las consultas?')) return;
+    const estado = document.getElementById('carga-estado'), boton = document.getElementById('cargar');
+    error.textContent = '';
+    estado.textContent = 'Validando y actualizando el archivo. Esto puede tardar unos momentos...';
+    boton.disabled = true;
+    try {
+        const form = new FormData();
+        form.append('archivo', archivo);
+        const response = await fetch('/api/admin/cargar', {method: 'POST', body: form});
+        if (response.status === 413) throw new Error('El archivo supera el límite de 30 MB.');
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'No se pudo actualizar el archivo.');
+        estado.textContent = body.mensaje;
+        document.getElementById('archivo').value = '';
+    } catch (e) {
+        estado.textContent = '';
+        error.textContent = e.message;
+    } finally { boton.disabled = false; }
+});
+document.getElementById('salir').addEventListener('click', async () => {
+    error.textContent = '';
+    try {
+        await post('/api/admin/logout', {});
+        resultado.replaceChildren();
+        document.getElementById('codigo').value = '';
+        document.getElementById('archivo').value = '';
+        document.getElementById('carga-estado').textContent = '';
+        busqueda.hidden = true;
+        login.hidden = false;
+    } catch (e) { error.textContent = e.message; }
+});
+</script>
+</body>
+</html>

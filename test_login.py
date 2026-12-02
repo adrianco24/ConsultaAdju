@@ -119,6 +119,21 @@ assert.ok(menorPromedio.html.includes('Tienes el mismo número de materias (5), 
 assert.strictEqual(menorPromedio.datosRevision, null);
 assert.ok(run("consultar('790', 'Materia', 'A1').html").includes('Tienes el mismo número de materias (5), pero tu promedio (7) es menor al del último adjudicado (8).'));
 assert.ok(run("consultar('791', 'Materia', 'A1').html").includes('Tienes 4 materias aprobadas, pero el último adjudicado tiene 5.'));
+(async () => {
+    element('materiaInput').value = 'Materia';
+    element('comision').value = 'A1';
+    context.fetch = async (url, options) => {
+        assert.strictEqual(url, '/api/revisiones');
+        assert.deepStrictEqual(JSON.parse(options.body), {legajo: '456', materia: 'Materia', comision: 'A1'});
+        return {ok: true, json: async () => ({codigo: 'REV-' + 'A'.repeat(32)})};
+    };
+    await run('realizarConsulta()');
+    assert.ok(element('resultado').innerHTML.includes('REV-' + 'A'.repeat(32)));
+    context.fetch = async () => { throw new Error('servidor no disponible'); };
+    await run('realizarConsulta()');
+    assert.ok(element('resultado').innerHTML.includes('No se pudo guardar el código'));
+    assert.ok(!element('resultado').innerHTML.includes('REV-' + 'A'.repeat(32)));
+})().catch(err => { console.error(err); process.exitCode = 1; });
 """
         result = subprocess.run(
             ["node", "-e", script, str(self.directory / "consulta.html")],

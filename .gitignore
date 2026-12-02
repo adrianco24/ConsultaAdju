@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+revisiones.sqlite3
+revisiones.sqlite3-shm
+revisiones.sqlite3-wal
+.env
