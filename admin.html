@@ -14,6 +14,9 @@
         button { margin-top: 18px; padding: 11px 18px; border: 0; border-radius: 6px; background: #234976; color: white; cursor: pointer; font-size: 16px; }
         button.secondary { background: #616d7a; }
         .error { color: #a71919; }
+        .destacado { background: #e8f3ec; border: 2px solid #2e8b57; border-radius: 10px; padding: 8px 20px 20px; margin-bottom: 28px; }
+        .destacado h2 { color: #1f6b43; margin-bottom: 0; }
+        .destacado button { background: #2e8b57; }
         dl { display: grid; grid-template-columns: minmax(150px, 1fr) 2fr; gap: 10px; }
         dt { font-weight: bold; }
         dd { margin: 0; overflow-wrap: anywhere; }
@@ -23,7 +26,6 @@
 <body>
 <main>
     <h1>Administración de revisiones</h1>
-    <p>Ingresá un código de consulta para ver los datos guardados al generarlo.</p>
     <p id="error" class="error" role="alert"></p>
     <form id="login">
         <label for="usuario">Usuario</label>
@@ -33,12 +35,18 @@
         <button>Ingresar</button>
     </form>
     <section id="busqueda" hidden>
-        <form id="form-busqueda">
-            <label for="codigo">Código de consulta</label>
-            <input id="codigo" required autocomplete="off">
-            <button>Buscar</button>
-        </form>
-        <div id="resultado" aria-live="polite"></div>
+        <div class="panel destacado">
+            <h2>Buscar código de consulta</h2>
+            <form id="form-busqueda">
+                <label for="codigo">Código de consulta</label>
+                <input id="codigo" required autocomplete="off">
+                <button>Buscar</button>
+            </form>
+            <div id="resultado" aria-live="polite"></div>
+        </div>
+        <h2>Estado de las consultas</h2>
+        <p id="estado-consultas" role="status"></p>
+        <button id="alternar" type="button">Cambiar</button>
         <hr>
         <h2>Actualizar adjudicación</h2>
         <p>El archivo nuevo reemplazará el CSV anterior y actualizará las consultas. Los códigos de revisión guardados se conservarán.</p>
@@ -62,11 +70,23 @@ async function post(url, data) {
     if (!response.ok) throw new Error(body.error || 'No se pudo completar la operación.');
     return body;
 }
+let abiertas = true;
+function mostrarEstado(valor) {
+    abiertas = valor;
+    document.getElementById('estado-consultas').textContent = abiertas ? 'Consultas ABIERTAS: los alumnos pueden ingresar.' : 'Consultas CERRADAS: los alumnos no pueden ingresar.';
+    document.getElementById('alternar').textContent = abiertas ? 'Cerrar consultas' : 'Abrir consultas';
+}
+document.getElementById('alternar').addEventListener('click', async () => {
+    error.textContent = '';
+    try { mostrarEstado((await post('/api/admin/estado', {abiertas: !abiertas})).abiertas); }
+    catch (e) { error.textContent = e.message; }
+});
 login.addEventListener('submit', async event => {
     event.preventDefault();
     error.textContent = '';
     try {
-        await post('/api/admin/login', {usuario: document.getElementById('usuario').value, password: document.getElementById('password').value});
+        const r = await post('/api/admin/login', {usuario: document.getElementById('usuario').value, password: document.getElementById('password').value});
+        mostrarEstado(r.abiertas);
         document.getElementById('password').value = '';
         login.hidden = true;
         busqueda.hidden = false;
